@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"net"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -16,7 +17,7 @@ var (
 	IDCardRegex = regexp.MustCompile(`^[1-9]\d{5}(18|19|20)\d{2}((0[1-9])|(1[0-2]))(([0-2][1-9])|10|20|30|31)\d{3}[0-9Xx]$`)
 	// URLRegex URL验证正则
 	URLRegex = regexp.MustCompile(`^https?://[^\s/$.?#].[^\s]*$`)
-	// IPRegex IP地址验证正则
+	// IPRegex 仅匹配 IPv4 外形；地址合法性请使用 IsIP。
 	IPRegex = regexp.MustCompile(`^(\d{1,3}\.){3}\d{1,3}$`)
 )
 
@@ -42,7 +43,7 @@ func IsURL(url string) bool {
 
 // IsIP 验证是否为有效IP地址
 func IsIP(ip string) bool {
-	return IPRegex.MatchString(ip)
+	return net.ParseIP(ip) != nil
 }
 
 // IsEmpty 检查字符串是否为空
@@ -138,7 +139,7 @@ func ContainsAll(s string, substrs []string) bool {
 
 // IsStrongPassword 检查是否为强密码（至少8位，包含大小写字母、数字）
 func IsStrongPassword(password string) bool {
-	if len(password) < 8 {
+	if utf8.RuneCountInString(password) < 8 {
 		return false
 	}
 
@@ -162,7 +163,7 @@ func IsStrongPassword(password string) bool {
 
 // ValidatePassword 验证密码强度（可自定义规则）
 func ValidatePassword(password string, minLength int, requireUpper, requireLower, requireDigit, requireSpecial bool) bool {
-	if len(password) < minLength {
+	if utf8.RuneCountInString(password) < minLength {
 		return false
 	}
 

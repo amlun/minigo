@@ -1,99 +1,98 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# 修改APP_NAME为云效上的应用名
-APP_NAME=minigo-backend
+# All paths can be overridden for a deployment; defaults work after make build.
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+APP_HOME="${APP_HOME:-$SCRIPT_DIR}"
+APP_BINARY="${APP_BINARY:-$APP_HOME/build/minigo}"
+APP_PID="${APP_PID:-$APP_HOME/build/minigo.pid}"
+APP_OUT="${APP_OUT:-$APP_HOME/build/minigo.log}"
+APP_PORT="${APP_PORT:-${PORT:-8808}}"
+APP_START_TIMEOUT="${APP_START_TIMEOUT:-20}"
+APP_STOP_TIMEOUT="${APP_STOP_TIMEOUT:-15}"
+ACTION="${1:-}"
 
-PROG_NAME=$0
-ACTION=$1
-APP_START_TIMEOUT=20             # 等待应用启动的时间
-APP_PORT=8808                    # 应用端口
-APP_HOME=/usr/local/boc/backend # 从package.tgz中解压出来的包放到这个目录下
-APP_OUT=/var/log/boc/app.log
-
-# 进入应用目录
-cd $APP_HOME
-# make it executable
-chmod +x $APP_NAME
 usage() {
-  echo "Usage: $PROG_NAME {start|stop|restart}"
+  echo "Usage: $0 {start|stop|restart|status|health-check}" >&2
   exit 2
 }
 
+# Avoid broad process-name matches and refuse stale/reused PID files.
+read_running_pid() {
+  [[ -f "$APP_PID" ]] || return 1
+  IFS= read -r app_pid < "$APP_PID" || return 1
+  [[ "$app_pid" =~ ^[0-9]+$ && "$app_pid" -gt 1 ]] || return 1
+  kill -0 "$app_pid" 2>/dev/null || return 1
+  local process_command
+  process_command="$(ps -p "$app_pid" -o args=)" || return 1
+  [[ "$process_command" == "$APP_BINARY" || "$process_command" == "$APP_BINARY "* ]]
+}
+
 health_check() {
-  exptime=0
-  echo "checking health"
-  while true; do
-    status_code=$(curl -L http://127.0.0.1:${APP_PORT}/status -o /dev/null -w '%{http_code}\n' -s)
-    echo "code is $status_code"
-    if [ "$status_code" != "200" ]; then
-      echo -n -e "\rapplication not started"
-    else
-      break
+  local expected_pid="${1:-}"
+  local started=$SECONDS
+  while (( SECONDS - started < APP_START_TIMEOUT )); do
+    if [[ -n "$expected_pid" ]] && { ! read_running_pid || [[ "$app_pid" != "$expected_pid" ]]; }; then
+      echo "Started process exited; inspect $APP_OUT" >&2
+      return 1
+    fi
+    if curl --fail --silent --output /dev/null --connect-timeout 1 --max-time 2 "http://127.0.0.1:${APP_PORT}/api/ready"; then
+      if [[ -z "$expected_pid" ]] || { read_running_pid && [[ "$app_pid" == "$expected_pid" ]]; }; then
+        echo "Application is ready on port $APP_PORT"
+        return 0
+      fi
     fi
     sleep 1
-    ((exptime++))
-
-    echo -e "\rWait app to pass health check: $exptime..."
-
-    if [ $exptime -gt ${APP_START_TIMEOUT} ]; then
-      echo 'app start failed'
-      exit 1
-    fi
   done
-  echo "health check success"
+  echo "Readiness check failed; inspect $APP_OUT" >&2
+  return 1
 }
+
 start_application() {
-  echo "starting $APP_NAME"
-  nohup ./$APP_NAME >>${APP_OUT} 2>&1 &
-  echo "started $APP_NAME"
+  if read_running_pid; then
+    echo "Application already running (PID $app_pid)"
+    return 0
+  fi
+  [[ -x "$APP_BINARY" ]] || { echo "Build the executable first: make build ($APP_BINARY)" >&2; return 1; }
+  # A healthy process on this port must not be mistaken for the new instance.
+  if ( : > "/dev/tcp/127.0.0.1/$APP_PORT" ) 2>/dev/null; then
+    echo "Port $APP_PORT is already in use; inspect the listener before starting" >&2
+    return 1
+  fi
+  mkdir -p -- "$(dirname -- "$APP_PID")" "$(dirname -- "$APP_OUT")"
+  (
+    cd -- "$APP_HOME"
+    nohup "$APP_BINARY" >> "$APP_OUT" 2>&1 &
+    echo "$!" > "$APP_PID"
+  )
+  local started_pid
+  IFS= read -r started_pid < "$APP_PID"
+  health_check "$started_pid"
 }
 
 stop_application() {
-  checkpid=$(ps -ef | grep ${APP_NAME} | grep -v grep | grep -v 'deploy.sh' | awk '{print$2}')
-
-  if [[ ! $checkpid ]]; then
-    echo -e "\rno running $APP_NAME"
-    return
+  if ! read_running_pid; then
+    echo "Application is not running (or PID file does not match)"
+    return 0
   fi
-
-  echo "stop $APP_NAME"
-  times=60
-  for e in $(seq 60); do
-    sleep 1
-    COSTTIME=$(($times - $e))
-    checkpid=$(ps -ef | grep ${APP_NAME} | grep -v grep | grep -v 'deploy.sh' | awk '{print$2}')
-    if [[ $checkpid ]]; then
-      kill -9 $checkpid
-      echo -e "\r        -- stopping $APP_NAME lasts $(expr $COSTTIME) seconds."
-    else
-      echo -e "\r$APP_NAME has exited"
-      break
+  echo "Sending SIGTERM to PID $app_pid"
+  kill -TERM "$app_pid"
+  local started=$SECONDS
+  while read_running_pid; do
+    if (( SECONDS - started >= APP_STOP_TIMEOUT )); then
+      echo "Application did not exit in ${APP_STOP_TIMEOUT}s; inspect it before forcing termination" >&2
+      return 1
     fi
+    sleep 1
   done
-  echo ""
+  echo "Application stopped"
 }
-start() {
-  start_application
-  health_check
-}
-stop() {
-  stop_application
-}
+
 case "$ACTION" in
-start)
-  start
-  ;;
-stop)
-  stop
-  ;;
-restart)
-  stop
-  start
-  ;;
-health-check)
-  health_check
-  ;;
-*)
-  usage
-  ;;
+  start) start_application ;;
+  stop) stop_application ;;
+  restart) stop_application; start_application ;;
+  status) if read_running_pid; then echo "Running (PID $app_pid)"; else echo "Not running"; exit 1; fi ;;
+  health-check) health_check ;;
+  *) usage ;;
 esac

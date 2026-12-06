@@ -26,9 +26,14 @@ func (p *PaginationRequest) GetPageSize() int {
 	return p.PageSize
 }
 
-// GetOffset 计算偏移量
+// GetOffset 计算偏移量，并限制在 Bun Offset 使用的 int32 范围内。
 func (p *PaginationRequest) GetOffset() int {
-	return (p.GetPage() - 1) * p.GetPageSize()
+	page, pageSize := p.GetPage(), p.GetPageSize()
+	const maxOffset = int(1<<31 - 1)
+	if page-1 > maxOffset/pageSize {
+		return maxOffset
+	}
+	return (page - 1) * pageSize
 }
 
 // GetLimit 获取限制数量

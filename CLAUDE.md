@@ -148,8 +148,8 @@ migrations/          - SQL migration files
 **7. Authentication Flow**
 - JWT tokens generated in `infrastructure/auth/jwt.go`
 - Middleware `AuthMiddleware()` validates tokens and injects user info into context
-- `RoleAuthMiddleware()` enforces role-based access control
-- User passwords hashed with bcrypt in entity hooks (`BeforeInsert`, `BeforeUpdate`)
+- `RequireRoleMiddleware()` enforces role-based access control
+- User passwords are prepared per instance in `BeforeAppendModel` and stored hashes are remembered in `AfterScanRow`; use `SetPassword()` and check its error when changing a password. Profile updates preserve the existing hash.
 
 **8. Configuration**
 - Config loaded from `.env` file (via gotenv) and environment variables
@@ -159,7 +159,9 @@ migrations/          - SQL migration files
 **9. Router Setup**
 - `BuildRouter(db *bun.DB)` in `internal/interfaces/http/router.go` wires up dependencies
 - Dependencies injected top-down: repositories → services → handlers
-- Middleware order: CORS → RequestID → ErrorHandler → Recovery → RequestLogger
+- Middleware order: RequestID → RequestLogger → ErrorHandler → CORS → BodyLimit. Use only the custom recovery middleware, so panic responses retain the unified JSON format.
+- The server calls `config.Load()` and `config.Validate()` before startup, pings PostgreSQL with a deadline, bounds the connection pool, and handles SIGINT/SIGTERM with graceful HTTP shutdown.
+- `GET /api/health` checks liveness; `GET /api/ready` checks database readiness. Forwarded IP headers are trusted only for configured `TRUSTED_PROXIES`.
 
 **10. ID Generation**
 - Snowflake IDs used for primary keys (64-bit integers)
@@ -218,7 +220,7 @@ OSS_TOKEN_EXPIRE_SECONDS=3600
    - Paginated: `response.OkWithPage(c, list, total, page, size)`
    - Error: `response.HandleError(c, err)`
 5. Register route in `BuildRouter()` with necessary middleware
-6. For authenticated routes, use `AuthMiddleware()` and optionally `RoleAuthMiddleware()`
+6. For authenticated routes, use `AuthMiddleware()` and optionally `RequireRoleMiddleware()`
 
 **Implementing Business Logic:**
 - Simple CRUD → Application service
@@ -300,7 +302,9 @@ type CreateUserRequest struct {
 
 ## Notes
 
-- **Vendor directory:** Dependencies are vendored. Run `go mod vendor` after updating dependencies.
-- **Deployment:** `deploy.sh` is for deployment automation (references cloud platform setup).
+- **Dependencies:** Resolved through Go modules; vendor is optional (`go mod vendor`) and ignored by Git.
+- **Deployment:** `make build` writes `build/minigo`; `deploy.sh` uses a matching binary path, PID file, `/api/ready`, and SIGTERM. See README for overrides.
 - **Default port:** 8808
-- **Health check endpoint:** `GET /api/health`
+- **Configuration:** `DB_DSN` is required. In production, set a random JWT secret of at least 32 bytes; placeholders are rejected. New server settings are documented in `.env.example`.
+- **Verification:** `make check` runs tests and vet; `make test-race` runs the race detector. Unit repository tests use standard-library driver doubles; PostgreSQL migrations still need a real database.
+- **Compatibility:** JWT parsing requires HS256, positive user ID, a non-empty application-defined role, `iat`, and `exp`. Login limits are local to each process. Existing JWTs are valid until expiration; there is no token revocation store.

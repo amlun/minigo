@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"runtime/debug"
 
@@ -14,7 +15,7 @@ import (
 
 // ErrorHandlerMiddleware catches panics and returns unified error response.
 func ErrorHandlerMiddleware() gin.HandlerFunc {
-	return gin.CustomRecovery(func(c *gin.Context, recovered interface{}) {
+	return gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, recovered interface{}) {
 		// 获取请求ID用于日志追踪
 		requestID := c.GetString("request_id")
 

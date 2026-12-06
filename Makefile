@@ -1,26 +1,33 @@
-PROJECT="boc/backend"
-BINARY_NAME=boc-backend
+BINARY_NAME ?= minigo
 
-all: clean tidy build run
+.DEFAULT_GOAL := build
+.PHONY: all build run tidy test test-race vet check fmt clean
 
-.PHONY: build run tidy test clean
+all: build
 
 run:
 	go run ./cmd/server
 
 build:
-	CGO_ENABLED=0 go build \
-    		--tags local \
-    		-v \
-    		-o build/$(BINARY_NAME) \
-    		./cmd/server
+	CGO_ENABLED=0 go build -trimpath -o build/$(BINARY_NAME) ./cmd/server
 
 tidy:
 	go mod tidy
 
 test:
-	CGO_ENABLED=0 go test -v ./...
+	CGO_ENABLED=0 go test ./...
+
+test-race:
+	CGO_ENABLED=1 go test -race ./...
+
+vet:
+	go vet ./...
+
+check: test vet
+
+fmt:
+	gofmt -w cmd internal pkg
 
 clean:
 	go clean
-	rm -f build/$(BINARY_NAME)
+	rm -f -- build/$(BINARY_NAME)

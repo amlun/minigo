@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
+
 	"minigo/internal/domain/entity"
+	apperrors "minigo/internal/domain/errors"
 	"minigo/internal/domain/repository"
 	"minigo/internal/infrastructure/id"
 	"minigo/internal/infrastructure/tx"
@@ -44,19 +47,21 @@ func (s *UserService) CreateUser(ctx context.Context, params CreateUserParams) (
 	)
 	// 构造用户实体
 	user = &entity.User{
-		ID:       id.NextID(),
-		Name:     params.Name,
-		Phone:    params.Phone,
-		Password: params.Password,
-		Status:   params.Status,
+		ID:     id.NextID(),
+		Name:   params.Name,
+		Phone:  params.Phone,
+		Status: params.Status,
+	}
+	if err := user.SetPassword(params.Password); err != nil {
+		return nil, err
 	}
 	// 在事务中执行
 	if err = s.txManager.InTx(ctx, func(txCtx context.Context) error {
-		// 先检查
-
-		// 再添加
 		return s.userRepo.Create(txCtx, user)
 	}); err != nil {
+		if errors.Is(err, apperrors.ErrDuplicateResource) {
+			return nil, ErrUserExists
+		}
 		return nil, err
 	}
 
@@ -65,7 +70,21 @@ func (s *UserService) CreateUser(ctx context.Context, params CreateUserParams) (
 }
 
 func (s *UserService) GetUserByID(ctx context.Context, id int64) (*entity.User, error) {
-	return s.userRepo.GetByID(ctx, id)
+	user, err := s.userRepo.GetByID(ctx, id)
+	if err != nil {
+		return nil, userRepositoryError(err)
+	}
+	if user == nil {
+		return nil, ErrUserNotFound
+	}
+	return user, nil
+}
+
+func userRepositoryError(err error) error {
+	if errors.Is(err, apperrors.ErrResourceNotFound) {
+		return ErrUserNotFound
+	}
+	return err
 }
 
 // UpdateUserParams 更新用户参数
@@ -93,7 +112,7 @@ func (s *UserService) UpdateUser(ctx context.Context, id int64, params UpdateUse
 		// 获取用户实体（加锁）
 		user, err = s.userRepo.GetForUpdate(txCtx, id)
 		if err != nil {
-			return err
+			return userRepositoryError(err)
 		}
 		if user == nil {
 			return ErrUserNotFound
@@ -125,6 +144,9 @@ func (s *UserService) ChangePassword(ctx context.Context, id int64, oldPassword,
 	if err = s.txManager.InTx(ctx, func(txCtx context.Context) error {
 		// 获取用户实体
 		if user, err = s.userRepo.GetForUpdate(txCtx, id); err != nil {
+			return userRepositoryError(err)
+		}
+		if user == nil {
 			return ErrUserNotFound
 		}
 		// 校验旧密码
@@ -132,7 +154,9 @@ func (s *UserService) ChangePassword(ctx context.Context, id int64, oldPassword,
 			return err
 		}
 		// 使用实体的领域方法设置密码，然后通过通用 Update 方法持久化
-		user.Password = newPassword
+		if err := user.SetPassword(newPassword); err != nil {
+			return err
+		}
 		return s.userRepo.Update(txCtx, user)
 	}); err != nil {
 		return err

@@ -509,17 +509,17 @@ func (r *UserRepository) List(ctx context.Context, qb *query.QueryBuilder) ([]*e
 }
 ```
 
-## 总结
+## 11. 运行边界
 
-minigo 框架提供了一套完整的工具集，让你可以快速开发高质量的 Web API：
+- 服务启动使用 `config.Load()` 和 `config.Validate()`，数据库连接串必须显式提供；配置格式、时间、端口和生产 JWT 密钥错误会直接中止启动。
+- `/api/health` 用于进程存活，`/api/ready` 在限定时间内检查数据库连接。生产部署可用就绪结果决定是否接收流量。
+- 请求头、请求体、读写和空闲连接有默认超时；请求体默认上限为 1 MiB。接收到 SIGINT / SIGTERM 后等待进行中的 HTTP 请求完成。
+- JSON / Query / URI 参数绑定失败返回 HTTP 400 并终止后续处理；大请求返回 413；登录限流返回 429 和 `Retry-After`。`response.ErrorCode` 保留原有 HTTP 200 语义，新的自定义错误可用 `response.ErrorWithStatus`。
+- 请求 ID 会进入访问日志、Gin 上下文和请求上下文；业务层可使用 `middleware.GetRequestIDFromContext(ctx)`。不要在日志中记录密码、JWT、SQL 参数或数据库错误详情。
+- 生产跨域来源通过 `CORS_ALLOWED_ORIGINS` 配置；客户端 IP 转发头仅在 `TRUSTED_PROXIES` 配置的代理下生效。
+- 登录使用 HS256 JWT，要求有效用户 ID、非空的应用自定义角色、签发和过期时间。当前没有 token 撤销存储，改密或禁用后旧 token 到期前仍有效。
+- 使用 `user.SetPassword(plaintext)` 设置密码并检查错误。数据库加载的哈希不会在资料更新时再次哈希，超过 72 字节的密码会被拒绝。
+- 查询列名使用 Bun 标识符转义；WHERE 运算符受白名单约束。空 `IN` 返回空结果。分页偏移量遵循当前 Bun 的 int32 存储边界；超深分页应改用业务游标。
+- 进程内限流器最多存储 10000 个独立 key，其余 key 共用溢出桶；多副本部署需要统一网关或共享限流。
 
-- **统一的响应格式** - 标准化接口输出
-- **分页和过滤** - 开箱即用的查询功能
-- **错误处理** - 类型化的错误管理
-- **请求追踪** - 完整的日志追踪链路
-- **参数验证** - 丰富的验证工具
-- **工具函数** - 常用操作的辅助函数
-- **事务管理** - 优雅的事务处理
-- **日志记录** - 结构化的日志输出
-
-只需专注于业务逻辑，框架会处理好其他一切！
+开发、配置及部署命令见 [README](../README.md)。

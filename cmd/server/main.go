@@ -1,60 +1,115 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"minigo/internal/infrastructure/config"
 	"minigo/internal/infrastructure/id"
 	"minigo/internal/infrastructure/logging"
 	httpx "minigo/internal/interfaces/http"
 
-	"github.com/spf13/viper"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/driver/pgdriver"
-	"github.com/uptrace/bun/extra/bundebug"
 )
 
-// initConfig 初始化配置和日志
-func initConfig() {
-	config.Init()
-	logging.Init(config.GetLogLevel())
-}
-
-// connectDB 连接数据库并返回bun.DB实例
-func connectDB() (*bun.DB, error) {
-	dsn := viper.GetString("DB_DSN")
-	if dsn == "" {
-		dsn = config.GetDBDsn()
+// connectDB bounds the pool and verifies connectivity before serving traffic.
+func connectDB(ctx context.Context) (*bun.DB, error) {
+	connector, err := pgdriver.NewDriver().OpenConnector(config.GetDBDsn())
+	if err != nil {
+		return nil, errors.New("invalid DB_DSN")
 	}
-
-	hsqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
-	db := bun.NewDB(hsqldb, pgdialect.New())
-	if config.IsDevEnv() {
-		db.AddQueryHook(bundebug.NewQueryHook(bundebug.WithVerbose(true)))
+	connector.(*pgdriver.Connector).Config().DialTimeout = config.GetDuration("DB_CONNECT_TIMEOUT")
+	sqldb := sql.OpenDB(connector)
+	sqldb.SetMaxOpenConns(config.GetDBMaxOpenConns())
+	sqldb.SetMaxIdleConns(config.GetDBMaxIdleConns())
+	sqldb.SetConnMaxLifetime(config.GetDuration("DB_CONN_MAX_LIFETIME"))
+	sqldb.SetConnMaxIdleTime(config.GetDuration("DB_CONN_MAX_IDLE_TIME"))
+	db := bun.NewDB(sqldb, pgdialect.New())
+	pingCtx, cancel := context.WithTimeout(ctx, config.GetDuration("DB_CONNECT_TIMEOUT"))
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		// Driver errors can contain the DSN; keep credentials out of startup logs.
+		return nil, errors.New("database connection failed; check DB_DSN and PostgreSQL availability")
 	}
-
 	return db, nil
 }
 
-func main() {
-	initConfig()
-	id.Init()
+func newHTTPServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr: ":" + config.GetPort(), Handler: handler,
+		ReadHeaderTimeout: config.GetDuration("HTTP_READ_HEADER_TIMEOUT"),
+		ReadTimeout:       config.GetDuration("HTTP_READ_TIMEOUT"),
+		WriteTimeout:      config.GetDuration("HTTP_WRITE_TIMEOUT"),
+		IdleTimeout:       config.GetDuration("HTTP_IDLE_TIMEOUT"),
+	}
+}
 
-	db, err := connectDB()
+func serve(ctx context.Context, server *http.Server) error {
+	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
-		log.Fatalf("failed to connect database: %v", err)
+		return err
 	}
+	return serveOnListener(ctx, server, listener)
+}
 
-	r := httpx.BuildRouter(db)
-
-	port := viper.GetString("PORT")
-	if port == "" {
-		port = config.GetPort()
+func serveOnListener(ctx context.Context, server *http.Server, listener net.Listener) error {
+	result := make(chan error, 1)
+	go func() { result <- server.Serve(listener) }()
+	select {
+	case err := <-result:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), config.GetDuration("HTTP_SHUTDOWN_TIMEOUT"))
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+			return fmt.Errorf("HTTP shutdown: %w", err)
+		}
+		if err := <-result; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
 	}
+}
 
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf("server exited: %v", err)
+func run(ctx context.Context) error {
+	if err := config.Load(); err != nil {
+		return err
+	}
+	if err := config.Validate(); err != nil {
+		return fmt.Errorf("invalid configuration: %w", err)
+	}
+	logging.Init(config.GetLogLevel())
+	id.Init()
+	db, err := connectDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	logging.L().WithField("port", config.GetPort()).Info("server_starting")
+	return serve(ctx, newHTTPServer(httpx.BuildRouter(db)))
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx)
+	stop()
+	if err != nil {
+		log.Printf("server stopped: %v", err)
+		os.Exit(1)
 	}
 }

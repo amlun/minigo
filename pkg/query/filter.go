@@ -21,8 +21,20 @@ type WhereFilter struct {
 }
 
 func (f *WhereFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
-	condition := fmt.Sprintf("%s %s ?", f.Column, f.Operator)
-	return query.Where(condition, f.Value)
+	operator := strings.Join(strings.Fields(strings.ToUpper(f.Operator)), " ")
+	switch operator {
+	case "IN", "NOT IN":
+		// bun.In supplies the values; SQL still requires parentheses around them.
+		return query.Where("? "+operator+" (?)", bun.Ident(f.Column), f.Value)
+	case "=", "!=", "<>", ">", ">=", "<", "<=",
+		"LIKE", "NOT LIKE", "ILIKE", "NOT ILIKE",
+		"IS", "IS NOT", "IS DISTINCT FROM", "IS NOT DISTINCT FROM",
+		"@>", "<@", "&&", "~", "~*", "!~", "!~*":
+		return query.Where("? "+operator+" ?", bun.Ident(f.Column), f.Value)
+	default:
+		// 运算符不能用 SQL 参数绑定；无效输入保留为查询错误，避免忽略过滤条件。
+		return query.Err(fmt.Errorf("query: unsupported WHERE operator %q", f.Operator))
+	}
 }
 
 // NewWhereFilter 创建WHERE过滤器
@@ -42,9 +54,9 @@ type InFilter struct {
 
 func (f *InFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
 	if len(f.Values) == 0 {
-		return query
+		return query.Where("1 = 0")
 	}
-	return query.Where(fmt.Sprintf("%s IN (?)", f.Column), bun.In(f.Values))
+	return query.Where("? IN (?)", bun.Ident(f.Column), bun.In(f.Values))
 }
 
 // NewInFilter 创建IN过滤器
@@ -65,7 +77,7 @@ func (f *LikeFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
 	if f.Value == "" {
 		return query
 	}
-	return query.Where(fmt.Sprintf("%s LIKE ?", f.Column), "%"+f.Value+"%")
+	return query.Where("? LIKE ?", bun.Ident(f.Column), "%"+f.Value+"%")
 }
 
 // NewLikeFilter 创建LIKE过滤器
@@ -85,10 +97,10 @@ type DateRangeFilter struct {
 
 func (f *DateRangeFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
 	if f.StartTime != nil {
-		query = query.Where(fmt.Sprintf("%s >= ?", f.Column), f.StartTime)
+		query = query.Where("? >= ?", bun.Ident(f.Column), f.StartTime)
 	}
 	if f.EndTime != nil {
-		query = query.Where(fmt.Sprintf("%s <= ?", f.Column), f.EndTime)
+		query = query.Where("? <= ?", bun.Ident(f.Column), f.EndTime)
 	}
 	return query
 }
@@ -111,10 +123,10 @@ type RangeFilter struct {
 
 func (f *RangeFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
 	if f.Min != nil {
-		query = query.Where(fmt.Sprintf("%s >= ?", f.Column), *f.Min)
+		query = query.Where("? >= ?", bun.Ident(f.Column), *f.Min)
 	}
 	if f.Max != nil {
-		query = query.Where(fmt.Sprintf("%s <= ?", f.Column), *f.Max)
+		query = query.Where("? <= ?", bun.Ident(f.Column), *f.Max)
 	}
 	return query
 }
@@ -136,9 +148,9 @@ type OrderFilter struct {
 
 func (f *OrderFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
 	if f.Desc {
-		return query.Order(f.Column + " DESC")
+		return query.OrderExpr("? DESC", bun.Ident(f.Column))
 	}
-	return query.Order(f.Column + " ASC")
+	return query.OrderExpr("? ASC", bun.Ident(f.Column))
 }
 
 // NewOrderFilter 创建排序过滤器
@@ -156,12 +168,19 @@ type PaginationFilter struct {
 }
 
 func (f *PaginationFilter) Apply(query *bun.SelectQuery) *bun.SelectQuery {
-	offset := (f.Page - 1) * f.PageSize
-	return query.Offset(offset).Limit(f.PageSize)
+	return query.Offset(f.GetOffset()).Limit(f.GetLimit())
 }
 
 // NewPaginationFilter 创建分页过滤器
 func NewPaginationFilter(page, pageSize int) *PaginationFilter {
+	page, pageSize = normalizePagination(page, pageSize)
+	return &PaginationFilter{
+		Page:     page,
+		PageSize: pageSize,
+	}
+}
+
+func normalizePagination(page, pageSize int) (int, int) {
 	if page <= 0 {
 		page = 1
 	}
@@ -171,20 +190,23 @@ func NewPaginationFilter(page, pageSize int) *PaginationFilter {
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	return &PaginationFilter{
-		Page:     page,
-		PageSize: pageSize,
-	}
+	return page, pageSize
 }
 
-// GetOffset 获取偏移量
+// GetOffset 获取偏移量；Bun 将 offset 存为 int32，必须在转换前限制范围。
 func (f *PaginationFilter) GetOffset() int {
-	return (f.Page - 1) * f.PageSize
+	page, pageSize := normalizePagination(f.Page, f.PageSize)
+	const maxOffset = int(1<<31 - 1)
+	if page-1 > maxOffset/pageSize {
+		return maxOffset
+	}
+	return (page - 1) * pageSize
 }
 
 // GetLimit 获取限制数量
 func (f *PaginationFilter) GetLimit() int {
-	return f.PageSize
+	_, pageSize := normalizePagination(f.Page, f.PageSize)
+	return pageSize
 }
 
 // CompositeFilter 组合过滤器

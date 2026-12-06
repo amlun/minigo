@@ -16,11 +16,12 @@ func RequestLoggerMiddleware() gin.HandlerFunc {
 		lat := time.Since(start)
 		status := c.Writer.Status()
 		logging.L().WithFields(map[string]interface{}{
-			"method": c.Request.Method,
-			"path":   c.Request.URL.Path,
-			"status": status,
-			"lat_ms": float64(lat.Milliseconds()),
-			"client": c.ClientIP(),
+			"request_id": GetRequestID(c),
+			"method":     c.Request.Method,
+			"path":       c.Request.URL.Path,
+			"status":     status,
+			"lat_ms":     float64(lat) / float64(time.Millisecond),
+			"client":     c.ClientIP(),
 		}).Info("http_request")
 	}
 }

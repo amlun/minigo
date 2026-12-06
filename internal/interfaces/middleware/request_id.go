@@ -1,44 +1,49 @@
 package middleware
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
 const (
-	// RequestIDHeader 请求ID的Header名称
 	RequestIDHeader = "X-Request-ID"
-	// RequestIDKey 上下文中存储请求ID的key
-	RequestIDKey = "request_id"
+	RequestIDKey    = "request_id"
 )
 
-// RequestIDMiddleware 为每个请求生成或传递请求ID
+type requestIDContextKey struct{}
+
+// RequestIDMiddleware accepts bounded printable IDs and propagates them to handlers.
 func RequestIDMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 尝试从请求头获取请求ID
 		requestID := c.GetHeader(RequestIDHeader)
-
-		// 如果没有，则生成新的请求ID
-		if requestID == "" {
-			requestID = uuid.New().String()
+		if !validRequestID(requestID) {
+			requestID = uuid.NewString()
 		}
-
-		// 将请求ID存入上下文
 		c.Set(RequestIDKey, requestID)
-
-		// 将请求ID写入响应头
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), requestIDContextKey{}, requestID))
 		c.Header(RequestIDHeader, requestID)
-
 		c.Next()
 	}
 }
 
-// GetRequestID 从上下文获取请求ID
-func GetRequestID(c *gin.Context) string {
-	if requestID, exists := c.Get(RequestIDKey); exists {
-		if id, ok := requestID.(string); ok {
-			return id
+func validRequestID(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for _, ch := range value {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' || ch == '.' || ch == ':') {
+			return false
 		}
 	}
-	return ""
+	return true
+}
+
+func GetRequestID(c *gin.Context) string { return c.GetString(RequestIDKey) }
+
+// GetRequestIDFromContext makes request tracing available in services/repositories.
+func GetRequestIDFromContext(ctx context.Context) string {
+	value, _ := ctx.Value(requestIDContextKey{}).(string)
+	return value
 }

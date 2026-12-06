@@ -62,9 +62,14 @@ func OkWithPage(c *gin.Context, items interface{}, total int, page, size int) {
 // Error 返回统一错误响应，HTTP 状态码，code 使用状态码映射业务码
 // 入参 status 兼容旧用法（传入 HTTP 状态码），内部映射为业务码
 func Error(c *gin.Context, status int, message string) {
+	ErrorWithStatus(c, status, statusToCode(status), message)
+}
+
+// ErrorWithStatus returns a business code with an explicit HTTP error status.
+func ErrorWithStatus(c *gin.Context, status int, code, message string) {
 	c.JSON(status, Response{
 		Success: false,
-		Code:    statusToCode(status),
+		Code:    code,
 		Message: message,
 	})
 }
@@ -100,7 +105,7 @@ func HandleError(c *gin.Context, err error) {
 	}
 
 	// 其他错误统一返回内部错误
-	Error(c, http.StatusInternalServerError, err.Error())
+	Error(c, http.StatusInternalServerError, "系统内部错误")
 }
 
 // 将常见 HTTP 状态码映射为业务码（接口文档约定）
@@ -116,6 +121,14 @@ func statusToCode(status int) string {
 		return "NOT_FOUND"
 	case http.StatusConflict:
 		return "CONFLICT"
+	case http.StatusMethodNotAllowed:
+		return "METHOD_NOT_ALLOWED"
+	case http.StatusRequestEntityTooLarge:
+		return "PAYLOAD_TOO_LARGE"
+	case http.StatusTooManyRequests:
+		return "RATE_LIMITED"
+	case http.StatusServiceUnavailable:
+		return "SERVICE_UNAVAILABLE"
 	case http.StatusInternalServerError:
 		return "INTERNAL_ERROR"
 	default:

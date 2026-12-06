@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"minigo/internal/domain/entity"
+	apperrors "minigo/internal/domain/errors"
 	"minigo/internal/domain/repository"
 	"minigo/internal/infrastructure/dbctx"
 
@@ -21,15 +23,27 @@ func NewBunUserRepository(db *bun.DB) repository.UserRepository {
 }
 
 func (r *BunUserRepository) Create(ctx context.Context, user *entity.User) error {
+	if user == nil {
+		return apperrors.ErrInvalidParams
+	}
 	db := dbctx.FromCtx(ctx, r.DB)
 	_, err := db.NewInsert().Model(user).Exec(ctx)
 	return ConvertExecError(err)
 }
 
 func (r *BunUserRepository) Update(ctx context.Context, user *entity.User) error {
+	if user == nil || user.ID <= 0 {
+		return apperrors.ErrInvalidParams
+	}
+	// Update writes the complete mutable state; never clear an unloaded password.
+	if user.Password == "" {
+		return apperrors.NewValidationError("VAL_PASSWORD", "用户密码不能为空")
+	}
 	db := dbctx.FromCtx(ctx, r.DB)
+	user.UpdatedAt = time.Now()
 	result, err := db.NewUpdate().
 		Model(user).
+		Column("name", "phone", "password", "status", "updated_at").
 		WherePK().
 		Exec(ctx)
 	return CheckUpdateResult(result, err)

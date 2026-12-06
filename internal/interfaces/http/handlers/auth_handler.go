@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"net/http"
+
 	"minigo/internal/application/service"
 	"minigo/internal/domain/entity"
 	"minigo/internal/interfaces/dto"
@@ -26,6 +28,8 @@ func NewAuthHandler(authService *service.AuthService, userService *service.UserS
 // Login implements POST /api/auth/login
 // Login 用户登录
 func (h *AuthHandler) Login(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	var (
 		err error
 		req dto.ShopLoginRequest
@@ -80,6 +84,7 @@ func (h *AuthHandler) Register(c *gin.Context) {
 // GetMe implements GET /api/auth/me
 // GetMe 获取当前登录用户信息
 func (h *AuthHandler) GetMe(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	// 从context获取userID
 	var (
 		err    error
@@ -88,6 +93,9 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 		userID = middleware.GetUserIDFromContext(c)
 	)
 
+	if !requireAuthUserID(c, userID) {
+		return
+	}
 	// 调用服务获取当前用户信息
 	if user, err = h.userService.GetUserByID(ctx, userID); err != nil {
 		middleware.HandleError(c, err)
@@ -107,6 +115,9 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		userID = middleware.GetUserIDFromContext(c)
 	)
 
+	if !requireAuthUserID(c, userID) {
+		return
+	}
 	// 绑定并验证请求参数
 	if !middleware.ValidateAndBindJSON(c, &req) {
 		return
@@ -130,6 +141,9 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 		userID = middleware.GetUserIDFromContext(c)
 	)
 
+	if !requireAuthUserID(c, userID) {
+		return
+	}
 	// 绑定并验证请求参数
 	if !middleware.ValidateAndBindJSON(c, &req) {
 		return
@@ -148,4 +162,14 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	resp.Ok(c, nil)
+}
+
+func requireAuthUserID(c *gin.Context, userID int64) bool {
+	if userID <= 0 {
+		c.Header("WWW-Authenticate", "Bearer")
+		resp.Error(c, http.StatusUnauthorized, "未认证的请求")
+		c.Abort()
+		return false
+	}
+	return true
 }

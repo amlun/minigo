@@ -21,15 +21,21 @@ func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
+			c.Header("WWW-Authenticate", "Bearer")
 			resp.Error(c, http.StatusUnauthorized, "未提供认证令牌")
 			c.Abort()
 			return
 		}
-		if after, ok := strings.CutPrefix(authHeader, "Bearer "); ok {
-			authHeader = after
+		parts := strings.Fields(authHeader)
+		if len(c.Request.Header.Values("Authorization")) != 1 || len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			c.Header("WWW-Authenticate", "Bearer")
+			resp.Error(c, http.StatusUnauthorized, "无效的认证令牌")
+			c.Abort()
+			return
 		}
-		claims, err := auth.ParseToken(authHeader)
+		claims, err := auth.ParseToken(parts[1])
 		if err != nil {
+			c.Header("WWW-Authenticate", "Bearer")
 			resp.Error(c, http.StatusUnauthorized, "无效的认证令牌")
 			c.Abort()
 			return

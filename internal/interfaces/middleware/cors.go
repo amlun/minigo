@@ -6,89 +6,44 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CORSMiddleware 跨域资源共享中间件
+// CORSMiddleware permits local frontends while developing.
+// Production callers should pass their origin list to CORSMiddlewareWithConfig.
 func CORSMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-
-		// 允许的域名列表，可以根据环境配置
-		allowedOrigins := []string{
-			"http://localhost:3000", // React开发服务器
-			"http://localhost:3001", // 备用前端端口
-			"http://localhost:8080", // 本地测试
-			"http://127.0.0.1:3000", // 本地IP
-			"http://127.0.0.1:3001", // 本地IP备用
-			"http://127.0.0.1:8080", // 本地IP测试
-		}
-
-		// 检查请求来源是否在允许列表中
-		isAllowed := false
-		for _, allowedOrigin := range allowedOrigins {
-			if origin == allowedOrigin {
-				isAllowed = true
-				break
-			}
-		}
-
-		// 如果是开发环境，可以允许所有来源（生产环境应该严格控制）
-		if gin.Mode() == gin.DebugMode && origin != "" {
-			isAllowed = true
-		}
-
-		if isAllowed {
-			c.Header("Access-Control-Allow-Origin", origin)
-		}
-
-		// 设置其他CORS头
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Shop-Domain")
-		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Max-Age", "86400") // 24小时
-
-		// 处理预检请求
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-
-		c.Next()
+	origins := []string{}
+	if gin.Mode() == gin.DebugMode {
+		origins = []string{"*"}
 	}
+	return CORSMiddlewareWithConfig(origins, true)
 }
 
-// CORSMiddlewareWithConfig 带配置的CORS中间件
+// CORSMiddlewareWithConfig builds its origin lookup once, outside the request path.
+// An explicit * reflects the origin when credentials are enabled.
 func CORSMiddlewareWithConfig(allowedOrigins []string, allowCredentials bool) gin.HandlerFunc {
+	origins := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		origins[origin] = struct{}{}
+	}
+	_, wildcard := origins["*"]
 	return func(c *gin.Context) {
-		origin := c.Request.Header.Get("Origin")
-
-		// 检查请求来源是否在允许列表中
-		isAllowed := false
-		for _, allowedOrigin := range allowedOrigins {
-			if origin == allowedOrigin {
-				isAllowed = true
-				break
+		c.Writer.Header().Add("Vary", "Origin")
+		origin := c.GetHeader("Origin")
+		_, allowed := origins[origin]
+		if origin != "" && (allowed || wildcard) {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
+			c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, Cache-Control, X-Requested-With, X-Request-ID, X-API-Key, X-Shop-Domain, X-CSRF-Token")
+			c.Header("Access-Control-Expose-Headers", "X-Request-ID, Retry-After")
+			c.Header("Access-Control-Max-Age", "86400")
+			if allowCredentials {
+				c.Header("Access-Control-Allow-Credentials", "true")
 			}
 		}
-
-		if isAllowed {
-			c.Header("Access-Control-Allow-Origin", origin)
-		}
-
-		// 设置其他CORS头
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Shop-Domain")
-
-		if allowCredentials {
-			c.Header("Access-Control-Allow-Credentials", "true")
-		}
-
-		c.Header("Access-Control-Max-Age", "86400") // 24小时
-
-		// 处理预检请求
-		if c.Request.Method == "OPTIONS" {
+		if c.Request.Method == http.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
+			c.Writer.Header().Add("Vary", "Access-Control-Request-Method")
+			c.Writer.Header().Add("Vary", "Access-Control-Request-Headers")
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
-
 		c.Next()
 	}
 }
