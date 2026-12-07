@@ -1,7 +1,9 @@
 BINARY_NAME ?= minigo
+MIGRATIONS_DIR ?= migrations
+MIGRATION_TIMEOUT ?= 5m
 
 .DEFAULT_GOAL := build
-.PHONY: all build run tidy test test-race vet check fmt clean dev-up dev-redis-up dev-down dev-logs dev-app dev-app-redis test-integration
+.PHONY: all build run tidy test test-race vet check fmt clean dev-up dev-redis-up dev-down dev-logs dev-app dev-app-redis test-integration migration migrate migration-status migrate-status migration-rollback migrate-rollback
 
 all: build
 
@@ -47,8 +49,18 @@ dev-down:
 dev-logs:
 	docker compose --profile app --profile redis logs -f --tail=100
 
+# Versioned PostgreSQL migrations; configuration is loaded by cmd/migrate.
+migration migrate:
+	go run ./cmd/migrate up --dir "$(MIGRATIONS_DIR)" --timeout "$(MIGRATION_TIMEOUT)"
+
+migration-status migrate-status:
+	go run ./cmd/migrate status --dir "$(MIGRATIONS_DIR)" --timeout "$(MIGRATION_TIMEOUT)"
+
+migration-rollback migrate-rollback:
+	go run ./cmd/migrate rollback --dir "$(MIGRATIONS_DIR)" --timeout "$(MIGRATION_TIMEOUT)"
+
 test-integration:
-	MINIGO_INTEGRATION=1 go test ./internal/infrastructure/repository ./internal/interfaces/http -run Integration -count=1
+	MINIGO_INTEGRATION=1 go test ./internal/infrastructure/migration ./internal/infrastructure/repository ./internal/interfaces/http -run Integration -count=1
 
 clean:
 	go clean

@@ -1,6 +1,6 @@
 # 可选能力与完整示例
 
-minigo 复用现有 Gin 中间件、统一响应、JWT、Bun 仓储、事务上下文、分页和错误转换，提供一条可运行的业务开发链路。这里的初始化 SQL 只用于创建本地示例表；不包含迁移版本管理、自动升级或回退命令。
+minigo 复用现有 Gin 中间件、统一响应、JWT、Bun 仓储、事务上下文、分页和错误转换，提供一条可运行的业务开发链路。初始化 SQL 用于新 Compose 数据卷的引导；数据库版本变更由独立迁移命令显式管理，服务启动时不会自动应用迁移。新数据库、已有数据库 baseline 和回滚规则见[数据库迁移指南](MIGRATIONS.md)。
 
 ## 运行本地环境
 
@@ -33,7 +33,7 @@ make run
 
 宿主机使用 Redis 时，额外设置 `CACHE_DRIVER=redis SESSION_STORE=redis`，并在本地配置中确认 `REDIS_URL`。启动应用时会检查所有启用的依赖；Redis 模式会先限时 Ping，连不上就停止启动，`/api/ready` 也检查 Redis。
 
-[Compose 配置](../compose.yaml) 仅在新 PostgreSQL 数据卷第一次启动时顺序执行 [用户表初始化](../migrations/001_init.sql)、[笔记表初始化](../examples/notes/schema.sql) 和 [演示账号](../docker/demo.sql)。演示账号为 `13800138000 / password123`，只用于本地开发。已有数据卷不会重复执行初始化脚本；已有数据库需要手动应用缺失的示例表 SQL。应用本身不会在启动时修改表结构。
+[Compose 配置](../compose.yaml) 仅在新 PostgreSQL 数据卷第一次启动时顺序执行 [用户表初始化](../migrations/001_init.sql)、[笔记表初始化](../examples/notes/schema.sql)、[演示账号](../docker/demo.sql) 和 [迁移历史 baseline](../docker/migrations.sql)。该 baseline 将 `001_init.sql` 记为已执行，避免后续迁移命令重跑建表 SQL。演示账号为 `13800138000 / password123`，只用于本地开发。已有数据卷不会重复执行初始化脚本；已有数据库接入迁移工具前需核对实际结构并按[迁移指南](MIGRATIONS.md)显式登记 baseline；缺少笔记表时仍需手动应用示例表 SQL；HTTP 应用本身不会在启动时修改表结构。
 
 ```bash
 make dev-logs

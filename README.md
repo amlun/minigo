@@ -51,13 +51,15 @@ JWT_SECRET=dev_secret_change_me
 JWT_EXPIRE_DURATION=24h
 ```
 
-创建数据库并执行 [初始化迁移](migrations/001_init.sql)：
+创建数据库并通过迁移命令应用初始结构：
 
 ```bash
 psql -U postgres -c 'CREATE DATABASE dbname;'
-psql -U postgres -d dbname -v ON_ERROR_STOP=1 -f migrations/001_init.sql
+make migration
 make run
 ```
+
+迁移文件按名字顺序执行并记录版本；查看状态或回滚最近执行的一个迁移（该文件须提供 Down），详见[数据库迁移指南](docs/MIGRATIONS.md)。现有数据库初次接入前需先核对结构并显式 baseline，工具不会自动跳过已有表。
 
 启动会校验配置并在限定时间内连接数据库。缺少连接串、生产 JWT 密钥不合格、端口或时间配置错误时会直接报告原因，不会启动一个无法登录的服务。
 
@@ -164,6 +166,9 @@ make check       # test + vet
 make test-race   # 竞态检查，需要本机 C 工具链
 make fmt         # 格式化
 make tidy        # 整理依赖
+make migration          # 应用待执行的数据库迁移（也可 make migrate）
+make migration-status   # 查看迁移状态
+make migration-rollback # 回滚最近执行的一个迁移（须有 Down）
 ```
 
 回归测试覆盖 JWT、会话旋转/重放/撤销、用户密码、笔记服务/SQL/HTTP、文件隔离与限量、内存/Redis 缓存、配置、指标和 HTTP 异常处理。默认测试不依赖外部服务；Redis 使用 miniredis。`make test-integration` 通过显式 `MINIGO_TEST_DB_DSN` 连接真实 PostgreSQL，并只创建/清理随机 schema；提供 `MINIGO_TEST_REDIS_URL` 可额外验证真实 Redis。完整命令见 [集成验证](docs/CAPABILITIES.md#验证与复用)。
@@ -179,6 +184,7 @@ go test ./internal/interfaces/middleware ./pkg/validator \
 
 ```text
 cmd/server/                  应用入口、连接池、HTTP 生命周期
+cmd/migrate/                 数据库迁移、版本状态与单步回滚
 internal/domain/             实体、仓储接口、领域错误和服务
 internal/application/        用例编排
 internal/infrastructure/     Bun 仓储、事务、配置、JWT、日志、存储

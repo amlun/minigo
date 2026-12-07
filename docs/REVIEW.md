@@ -38,7 +38,7 @@ minigo 为派生应用提供 Go API 开发基础。本次审查聚焦默认行�
 - Bun 回归：扫描后更新保持哈希、显式改密只哈希一次、批量插入、唯一约束错误和系统错误传播。
 - 生命周期回归：停机等待进行中的请求正常返回。
 
-新增 17 个回归/基准测试文件。数据库测试使用标准库驱动替身配合真实 Bun 构造/扫描流程；本机没有可用的 PostgreSQL/Docker 工具，因此本轮未运行真实数据库迁移和端到端数据库负载测试。部署脚本另通过占用端口不覆盖 PID、新进程启动失败不误报就绪的冒烟检查；完整生产进程管理仍应在目标环境验证。
+最初审查新增 17 个回归/基准测试文件。该阶段数据库测试使用标准库驱动替身配合真实 Bun 构造/扫描流程，当时尚未准备可用的 PostgreSQL/Docker 工具，因此未运行真实数据库迁移和端到端数据库负载测试；后续真实 PostgreSQL 验证见文末。部署脚本另通过占用端口不覆盖 PID、新进程启动失败不误报就绪的冒烟检查；完整生产进程管理仍应在目标环境验证。
 
 ## 性能实测
 
@@ -96,7 +96,7 @@ go test ./internal/interfaces/middleware ./pkg/validator \
 
 ## 可选能力交付复验
 
-已补齐 [能力说明](CAPABILITIES.md) 中的七项实现：随二进制嵌入的 OpenAPI、完整笔记 CRUD、Docker Compose 本地环境、私有文件存储、内存/Redis 缓存、Refresh Token 会话及 Prometheus 指标。未引入迁移版本管理、自动表结构升级或迁移命令；示例表和演示数据使用独立初始化 SQL。
+已补齐 [能力说明](CAPABILITIES.md) 中的七项实现：随二进制嵌入的 OpenAPI、完整笔记 CRUD、Docker Compose 本地环境、私有文件存储、内存/Redis 缓存、Refresh Token 会话及 Prometheus 指标。该阶段尚未引入迁移命令；后续已补充独立的版本管理与回滚工具，见下方迁移复验及 [迁移指南](MIGRATIONS.md)。HTTP 启动仍不会自动修改表结构；示例表和演示数据使用独立初始化 SQL。
 
 本机复验环境为 macOS arm64、Go 1.27.3，真实依赖使用隔离的 PostgreSQL 18.7 和 Redis 8.12.1。完成并通过：
 
@@ -110,3 +110,26 @@ go test ./internal/interfaces/middleware ./pkg/validator \
 新增 19 个测试文件，并扩充 JWT、配置等现有测试。真实数据库测试只创建/删除随机 schema，验证后不存在残余测试 schema；临时数据库、Redis 和应用进程均在验证完成后停止。
 
 本机没有 Docker 命令，因此尚未实际构建/运行 Docker 镜像或 Compose 栈。CI 已配置 PostgreSQL 16/Redis 7 集成验证、Compose 配置检查与完整演示镜像构建/启动；这些新增远端步骤尚未运行。Swagger UI 从固定版本 CDN 加载，离线时可使用嵌入 JSON。
+
+## 数据库迁移复验
+
+新增独立的 [迁移命令](../cmd/migrate/main.go) 和 [迁移执行器](../internal/infrastructure/migration/runner.go)，复用配置与 pgdriver，未增加依赖。`make migration` / `make migrate` 执行待应用版本，另有状态与单步回滚入口。逐文件事务将 SQL 与历史记录一同提交，会话级 advisory lock 串行化同一 schema 的迁移，取消或结束时丢弃专用数据库连接以释放锁。
+
+已在 macOS arm64、Go 1.27.3、隔离 PostgreSQL 18.7 上验证：
+
+- `make check`、`make test-race`、`make build` 通过；最终超时错误修正后再次通过 `make check`，并将迁移命令与真实数据库测试在 `-race -count=3` 下重复验证通过。
+- `make test-integration` 已包含迁移包，与仓储和 HTTP 的 PostgreSQL 集成测试一起通过。本轮未设置 Redis URL，真实 Redis 分支跳过；Redis 的既有验证见上节。
+- 真实迁移覆盖顺序/幂等、美元引用函数与多语句、Up 失败、Down 失败、历史写入失败的事务原子性、缺失历史源文件、无 Down、并发去重、锁等待超时及主动取消。
+- 原始 `001_init.sql` 可在空 schema 执行；直接初始化后应用 Compose baseline，再运行迁移不会重复建表。单独构建的迁移二进制已冒烟验证帮助、状态、重复执行，以及初始无 Down 版本的拒绝回滚行为；`make migration` 也在隔离空库上实际运行成功。
+- 迁移命令在 JWT 密钥为空、HTTP 端口不合法时仍可正常执行，数据库配置错误输出不包含 DSN 凭据。迁移工具本机构建及 Linux amd64 交叉编译通过；文档本地链接、初始化文件路径、Go 格式与 `git diff --check` 通过。
+
+新 Compose 卷在初始化完成后登记 `001_init.sql`；旧卷需要按 [迁移指南](MIGRATIONS.md) 核对结构并显式 baseline。本轮验证了 SQL 衔接，未在 Docker 中实际运行 Compose。
+
+### 提交前独立复核
+
+独立复核发现并修复两项问题，均先用回归测试复现：
+
+- 初次 PostgreSQL 握手或 Ping 阻塞时，取消命令原本要等待连接超时。现在拨号成功后即注册命令取消回调以关闭连接，保留可识别的取消错误；测试分别模拟阻塞握手与阻塞 Ping。
+- 前一迁移的会话级 `SET search_path` 原本会影响下一文件，可能将后续表建入临时 schema，却仍记录为已应用。现在每个 Up/Down 事务都恢复命令开始时的完整 `search_path`；真实 PostgreSQL 回归确认后续表保留在原 schema。
+
+最终 `make check`、`make test-race`、`make test-integration`、服务与迁移二进制构建均通过；命令测试与迁移集成测试在 `-race -count=3` 下通过。构建后的 CLI 在隔离空库完成帮助、状态、首次执行、幂等、无 Down 拒绝回滚及可逆 Up/Down 冒烟验证。初始 `001_init.sql` 保持原有内容，回滚说明已明确为最近执行的一个版本必须提供 Down。

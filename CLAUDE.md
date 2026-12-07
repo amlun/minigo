@@ -59,10 +59,18 @@ go mod vendor
 ```
 
 ### Database Migrations
-Database migrations are stored in `migrations/` directory. Apply them manually using psql or your preferred migration tool:
+
+Use the PostgreSQL migration CLI instead of applying versioned files by hand:
+
 ```bash
-psql -U postgres -d dbname -f migrations/001_init.sql
+make migration          # apply pending SQL files in migrations/
+make migration-status   # show applied, pending and missing versions
+make migration-rollback # run Down for the most recently applied version
 ```
+
+Equivalent Make aliases are `migrate`, `migrate-status` and `migrate-rollback`. The CLI is `go run ./cmd/migrate [up|migrate|status|rollback]`; omitting the command defaults to `up`. `MIGRATIONS_DIR` and `MIGRATION_TIMEOUT` override Make defaults; direct CLI callers use `--dir` and `--timeout`, before or after the command. The timeout covers the operation, including advisory-lock waits. It reads `DB_DSN` and `DB_CONNECT_TIMEOUT`; migration commands do not require JWT or Redis configuration.
+
+Add a new lexically ordered `.sql` file for each schema change and never edit a file after it has been applied. Plain SQL is an Up migration. For reversible changes, use standalone `-- +migrate Up` and `-- +migrate Down` lines, with Down after Up. Each direction and its history update run in one transaction; do not add transaction-control statements or psql meta-commands. Rollback only works when the latest applied migration has a non-empty Down section. Existing databases must be structurally checked and explicitly baselined before the first Up; see [the migration guide](docs/MIGRATIONS.md) for the safe SQL procedure, Compose initialization behavior and details.
 
 ## Architecture
 
@@ -71,6 +79,7 @@ The project follows **Clean Architecture/Domain-Driven Design** with clear layer
 ### Directory Structure
 ```
 cmd/server/          - Application entry point
+cmd/migrate/         - Versioned PostgreSQL migration CLI
 internal/
   domain/            - Domain layer (business logic, entities, interfaces)
     entity/          - Domain models (User, etc.)
@@ -87,6 +96,7 @@ internal/
     dbctx/           - Database context propagation
     id/              - Snowflake ID generator
     logging/         - Logger setup
+    migration/       - PostgreSQL migration runner
     oss/             - OSS/file storage services
   interfaces/        - Interface layer (HTTP, DTOs, middleware)
     http/
@@ -311,5 +321,5 @@ type CreateUserRequest struct {
 - **Configuration:** `DB_DSN` is required. In production, set a random JWT secret of at least 32 bytes; placeholders are rejected. New server settings are documented in `.env.example`.
 - **Verification:** `make check` runs tests and vet; `make test-race` runs the race detector. Unit repository tests use standard-library driver doubles and Redis tests use miniredis. `MINIGO_TEST_DB_DSN=... make test-integration` validates real PostgreSQL using a random isolated schema; add `MINIGO_TEST_REDIS_URL` for actual Redis integration. Explicit integration mode without a DSN fails.
 - **Compatibility:** JWT parsing requires HS256, positive user ID, a non-empty application-defined role, `iat`, and `exp`. Login limits are local to each process. With `SESSION_ENABLED=false`, existing JWTs stay valid until expiration. Enabling sessions changes login data into an access/refresh object, requires an SID and validates revocation/account state on protected routes; old stateless tokens require login again.
-- **Optional modules:** See `docs/CAPABILITIES.md` for all flags and runnable requests. `make dev-app` starts the full local demo with memory cache/sessions; `make dev-app-redis` uses shared Redis. Initialization SQL only runs on fresh Compose volumes; no migration tool or automatic schema upgrade is provided.
+- **Optional modules:** See `docs/CAPABILITIES.md` for all flags and runnable requests. `make dev-app` starts the full local demo with memory cache/sessions; `make dev-app-redis` uses shared Redis. Compose initialization SQL only runs on fresh volumes. Apply versioned SQL with `make migration`; existing databases require a verified explicit baseline before the first migration. The HTTP server never migrates schemas at startup. See `docs/MIGRATIONS.md`.
 - **Files and cache:** File handlers require owner-scoped `domain/storage.Store` and accept a single multipart `file`. Local storage rejects symlink paths and requires a supported Unix platform. Configure multipart headroom when enabling it. Cache is opt-in and never bypasses authentication. Invalidate only after committing writes; Loader singleflight is per process and its callbacks must honor context.

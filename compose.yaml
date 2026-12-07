@@ -12,6 +12,7 @@ services:
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_users.sql:ro
       - ./examples/notes/schema.sql:/docker-entrypoint-initdb.d/002_notes.sql:ro
       - ./docker/demo.sql:/docker-entrypoint-initdb.d/003_demo.sql:ro
+      - ./docker/migrations.sql:/docker-entrypoint-initdb.d/004_migrations.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d dbname"]
       interval: 2s
