@@ -12,8 +12,9 @@ import (
 )
 
 type Claims struct {
-	UserID   int64  `json:"userId"`
-	UserRole string `json:"userRole"`
+	UserID    int64  `json:"userId"`
+	UserRole  string `json:"userRole"`
+	SessionID string `json:"sid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -33,6 +34,19 @@ func (c Claims) Validate() error {
 }
 
 func GenerateToken(userID int64, userRole string, ttl time.Duration) (string, error) {
+	return generateToken(userID, userRole, "", ttl)
+}
+
+// GenerateSessionToken issues an access token tied to a revocable session.
+// GenerateToken and ParseToken continue to support legacy tokens without a SID.
+func GenerateSessionToken(userID int64, userRole, sessionID string, ttl time.Duration) (string, error) {
+	if strings.TrimSpace(sessionID) == "" || len(sessionID) > 128 {
+		return "", errors.New("JWT session ID must contain 1 to 128 bytes")
+	}
+	return generateToken(userID, userRole, sessionID, ttl)
+}
+
+func generateToken(userID int64, userRole, sessionID string, ttl time.Duration) (string, error) {
 	secret := config.GetJWTSecret()
 	if strings.TrimSpace(secret) == "" {
 		return "", errors.New("JWT signing key is not configured")
@@ -42,8 +56,9 @@ func GenerateToken(userID int64, userRole string, ttl time.Duration) (string, er
 	}
 	now := time.Now()
 	claims := Claims{
-		UserID:   userID,
-		UserRole: userRole,
+		UserID:    userID,
+		UserRole:  userRole,
+		SessionID: sessionID,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(now),

@@ -135,3 +135,29 @@ func TestEmptyJWTSecretFailsClosed(t *testing.T) {
 		t.Fatal("token signed with empty secret was accepted")
 	}
 }
+
+func TestSessionJWTAndStatelessJWTCompatibility(t *testing.T) {
+	useJWTSecret(t, "test-only-signing-key-with-at-least-32-bytes")
+	const sessionID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	sessionToken, err := GenerateSessionToken(42, "editor", sessionID, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := ParseToken(sessionToken)
+	if err != nil || claims.UserID != 42 || claims.UserRole != "editor" || claims.SessionID != sessionID {
+		t.Fatalf("session token did not retain its identity: %+v %v", claims, err)
+	}
+	legacyToken, err := GenerateToken(42, "editor", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyClaims, err := ParseToken(legacyToken)
+	if err != nil || legacyClaims.UserID != 42 || legacyClaims.UserRole != "editor" || legacyClaims.SessionID != "" {
+		t.Fatalf("optional SID broke stateless JWT: %+v %v", legacyClaims, err)
+	}
+	for _, id := range []string{"", " \t", string(make([]byte, 129))} {
+		if token, err := GenerateSessionToken(42, "editor", id, time.Minute); err == nil || token != "" {
+			t.Fatalf("invalid session ID accepted: %q, %v", id, err)
+		}
+	}
+}

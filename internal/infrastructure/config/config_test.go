@@ -49,6 +49,10 @@ func TestValidateConfiguration(t *testing.T) {
 		{"login capacity", "LOGIN_RATE_LIMIT_CAPACITY", 0},
 		{"trusted proxies", "TRUSTED_PROXIES", "bad-proxy"},
 		{"origin with path", "CORS_ALLOWED_ORIGINS", "https://example.com/path"},
+		{"invalid optional flag", "FILES_ENABLED", "maybe"},
+		{"unknown cache", "CACHE_DRIVER", "invalid"},
+		{"unknown session store", "SESSION_STORE", "invalid"},
+		{"redis timeout", "REDIS_TIMEOUT", "0s"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -138,6 +142,47 @@ func TestLoadConfigurationPrecedenceAndLists(t *testing.T) {
 	if got := GetTrustedProxies(); len(got) != 1 || got[0] != "127.0.0.1" {
 		t.Fatalf("proxies = %#v", got)
 	}
+}
+
+func TestOptionalFeaturesValidateOnlyEnabledResources(t *testing.T) {
+	setupConfig(t)
+	viper.Set("REDIS_URL", "invalid-disabled-url")
+	if err := Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		settings map[string]interface{}
+		key      string
+	}{
+		{"redis URL", map[string]interface{}{"CACHE_DRIVER": "redis", "REDIS_URL": "redis://private-secret@"}, "REDIS_URL"},
+		{"session ttl", map[string]interface{}{"SESSION_ENABLED": true, "SESSION_ACCESS_TTL": "1h", "SESSION_REFRESH_TTL": "30m"}, "SESSION_REFRESH_TTL"},
+		{"multipart headroom", map[string]interface{}{"FILES_ENABLED": true}, "FILES_MAX_BYTES"},
+		{"metrics token", map[string]interface{}{"METRICS_ENABLED": true}, "METRICS_TOKEN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupConfig(t)
+			for key, value := range tc.settings {
+				viper.Set(key, value)
+			}
+			err := Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "private-secret") {
+				t.Fatalf("Validate: %v", err)
+			}
+		})
+	}
+	t.Run("all local features", func(t *testing.T) {
+		setupConfig(t)
+		viper.Set("ENV", "dev")
+		viper.Set("FILES_ENABLED", true)
+		viper.Set("HTTP_MAX_BODY_BYTES", 10<<20)
+		viper.Set("SESSION_ENABLED", true)
+		viper.Set("CACHE_DRIVER", "memory")
+		viper.Set("METRICS_ENABLED", true)
+		if err := Validate(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestLoadRejectsMalformedOptionalFile(t *testing.T) {

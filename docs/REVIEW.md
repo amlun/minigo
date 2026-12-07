@@ -1,6 +1,6 @@
 # minigo 模板审查与复用说明
 
-minigo 为派生应用提供 Go API 开发基础。本次审查聚焦默认行为、公共工具和可复制的开发流程；用户、手机号登录和角色常量是示例模型。JWT 撤销、共享限流等属于派生应用按需选择的能力。本轮未升级依赖版本。
+minigo 为派生应用提供 Go API 开发基础。本次审查聚焦默认行为、公共工具和可复制的开发流程；用户、手机号登录和角色常量是示例模型。下述原始审查未升级依赖版本；后续可选能力补充使用了 Redis 与 Prometheus 客户端，最终行为和验证见文末及 [能力说明](CAPABILITIES.md)。
 
 ## 已修复的问题
 
@@ -88,8 +88,25 @@ go test ./internal/interfaces/middleware ./pkg/validator \
 
 这些能力由业务需求和部署方式决定，并非模板默认缺陷：
 
-- **会话撤销：** 当前采用无状态 JWT；需要改密或停用即时失效时，引入 token 版本、会话表或撤销存储。
+- **会话策略：** 现已提供可选的 Refresh Token、轮换/重放检测及撤销存储；按业务决定是否启用，见 [会话认证说明](CAPABILITIES.md#refresh-token-会话认证)。默认 JWT 模式保持兼容。
 - **共享限流：** 进程内限流适用于单实例示例；多副本可在网关或共享存储实现统一策略。
-- **数据库集成验证：** 默认测试不要求运行数据库；派生应用增加迁移和用例后，应接入真实 PostgreSQL 验证事务、约束和负载。
+- **数据库集成验证：** 默认测试不要求运行数据库；已提供真实 PostgreSQL/Redis 的可选集成测试，按 [验证命令](CAPABILITIES.md#验证与复用) 接入目标环境后，可进一步补充负载验证。
 - **游标分页：** OFFSET 边界已有保护；大数据量列表可改为稳定排序和游标分页。
 - **架构接口：** 当前实体使用 Bun 标签和钩子，适用于 Bun 技术栈；需要切换基础设施时再提取 TokenIssuer、TransactionManager 等接口。
+
+## 可选能力交付复验
+
+已补齐 [能力说明](CAPABILITIES.md) 中的七项实现：随二进制嵌入的 OpenAPI、完整笔记 CRUD、Docker Compose 本地环境、私有文件存储、内存/Redis 缓存、Refresh Token 会话及 Prometheus 指标。未引入迁移版本管理、自动表结构升级或迁移命令；示例表和演示数据使用独立初始化 SQL。
+
+本机复验环境为 macOS arm64、Go 1.27.3，真实依赖使用隔离的 PostgreSQL 18.7 和 Redis 8.12.1。完成并通过：
+
+- `make check`、`make test-race`、`make build`。
+- `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build`：验证容器目标平台编译。
+- `make test-integration`（显式设置 PostgreSQL DSN 和 Redis URL）：笔记仓储事务/索引/查询，以及 JWT、内存会话、Redis 会话三种 HTTP 组合。
+- 完整业务链路：登录、当前用户、笔记 CRUD/冲突/越权/软删除、文件上传/下载/删除、缓存回源和失效、刷新轮换与旧令牌重放、跨应用实例登出撤销、改密失效、指标认证和抓取。
+- 最终可执行文件实际监听冒烟：数据库与 Redis 就绪检查、嵌入文档、可选路由鉴权、Prometheus 抓取。
+- `gofmt -l`、`git diff --check`、文档本地链接检查，以及 Compose/CI YAML 解析与初始化路径校验。
+
+新增 19 个测试文件，并扩充 JWT、配置等现有测试。真实数据库测试只创建/删除随机 schema，验证后不存在残余测试 schema；临时数据库、Redis 和应用进程均在验证完成后停止。
+
+本机没有 Docker 命令，因此尚未实际构建/运行 Docker 镜像或 Compose 栈。CI 已配置 PostgreSQL 16/Redis 7 集成验证、Compose 配置检查与完整演示镜像构建/启动；这些新增远端步骤尚未运行。Swagger UI 从固定版本 CDN 加载，离线时可使用嵌入 JSON。

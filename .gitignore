@@ -29,6 +29,7 @@ go.work.sum
 
 # Local build and deployment artifacts
 /build/
+/data/
 *.pid
 *.log
 

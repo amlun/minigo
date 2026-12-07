@@ -1,18 +1,34 @@
 # minigo
 
-基于 Gin、Bun 和 PostgreSQL 的 Go API 工程模板，按 Clean Architecture / DDD 分层。提供 JWT 登录、事务上下文、统一错误响应、分页查询、请求追踪和限流工具。
+[![CI](https://github.com/amlun/minigo/actions/workflows/ci.yml/badge.svg)](https://github.com/amlun/minigo/actions/workflows/ci.yml)
+[![Go 1.23+](https://img.shields.io/badge/Go-1.23%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![OpenAPI 3.0.3](https://img.shields.io/badge/OpenAPI-3.0.3-6BA539?logo=openapiinitiative&logoColor=white)](docs/CAPABILITIES.md#openapi-与调试)
+[![Docker Compose 2.20+](https://img.shields.io/badge/Docker%20Compose-2.20%2B-2496ED?logo=docker&logoColor=white)](compose.yaml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-当前默认开放登录、存活检查和就绪检查。用户注册、资料更新等处理器作为业务开发示例保留，需要在业务确认后配置路由和认证。
+基于 Gin、Bun 和 PostgreSQL 的 Go API 工程模板，按 Clean Architecture / DDD 分层。提供 JWT 登录、事务上下文、统一错误响应、分页查询、请求追踪和限流工具，并内置可选的 OpenAPI、完整笔记 CRUD、私有文件存储、内存/Redis 缓存、Refresh Token 会话和 Prometheus 指标。
+
+默认开放登录、存活检查和就绪检查，并注册需要认证的当前用户查询、资料修改、改密接口。其余模块通过配置启用。Docker Compose 完整演示会开启所有示例，详见 [可选能力与完整示例](docs/CAPABILITIES.md)。用户注册仍作为业务处理器保留，需由派生应用决定开放策略。
 
 ## 基于模板开发
 
 先用 GitHub 的模板功能或复制仓库创建自己的工程。当前模块名是 `minigo`；需要改名时，执行 `go mod edit -module example.com/your/app`，将 Go 源码中 import 的 `minigo/` 前缀统一替换为 `example.com/your/app/`，再运行 `go mod tidy` 和 `make check`。
 
-用户、手机号登录、`user/admin` 角色和对象存储代码用于演示分层及扩展方式。派生项目可替换这些示例模型；新增接口在 [路由定义](internal/interfaces/http/router.go) 注册。会话撤销、共享限流和其他业务策略可按需求引入。
+用户、手机号登录、`user/admin` 角色和对象存储代码用于演示分层及扩展方式。派生项目可替换这些示例模型；新增接口在 [路由定义](internal/interfaces/http/router.go) 注册。有状态会话和 Redis 都是可选能力；多实例共享限流仍需在网关或业务层接入。
 
 ## 快速开始
 
-需要 Go 1.23+、PostgreSQL 12+。先在项目根目录执行：
+最少操作的本地演示需要 Docker 和 Docker Compose 2.20+：
+
+```bash
+make dev-app           # PostgreSQL + 应用，缓存和会话使用内存
+# make dev-app-redis    # 或启用 Redis 缓存与会话
+curl -fsS http://localhost:8808/api/ready
+```
+
+访问 `http://localhost:8808/docs/` 调试接口，演示账号为 `13800138000 / password123`。完整演示默认登录返回 `data.access_token` 与 `data.refresh_token`；将 Access Token 填入 Authorize 后即可使用笔记和文件接口。`make dev-down` 停止环境并保留数据卷。数据库初始化只在新卷首次启动时执行；[详细步骤与 curl 示例](docs/CAPABILITIES.md) 包括宿主机开发、端口覆盖和 Redis 切换。
+
+手动运行需要 Go 1.23+、PostgreSQL 12+。先在项目根目录执行：
 
 ```bash
 go mod download
@@ -73,12 +89,17 @@ curl -i http://localhost:8808/api/auth/login \
 | `GET /api/health` | 进程存活检查 | `200` |
 | `GET /api/ready` | 限时检查数据库连接，供流量就绪与部署检查使用 | `200` / `503` |
 | `POST /api/auth/login` | 手机号和密码登录 | `200` / `400` / `401` / `429` / `500` |
+| `GET /api/auth/me` | 查询当前用户，需要 Bearer Token | `200` / `401` / `404` / `500` |
+| `PUT /api/auth/profile` | 更新当前用户资料，需要认证 | `200` / `400` / `401` / `500` |
+| `PUT /api/auth/password` | 修改当前用户密码，需要认证 | `200` / `400` / `401` / `500` |
 
-登录成功的 `data` 是 JWT 字符串：
+默认 JWT 模式登录成功的 `data` 是 JWT 字符串：
 
 ```json
 {"success":true,"code":"SUCCESS","message":"成功","data":"eyJ..."}
 ```
+
+设置 `SESSION_ENABLED=true` 后登录改为返回 Access/Refresh Token 对象，并开放刷新与退出接口；受保护路由同时检查会话撤销、账号状态和密码版本。其余可选 API 包括 `/api/notes` CRUD、`/api/files` 上传/下载/删除、`/metrics` 和 `/docs/`。所有开关、认证模式切换和请求示例见 [能力说明](docs/CAPABILITIES.md)。
 
 校验失败、认证失败和系统故障使用对应 HTTP 错误码与统一 JSON。未知接口为 `404`，不支持的方法为 `405`，超出请求体上限为 `413`。旧的 `response.ErrorCode` 保留 HTTP 200 行为以兼容显式调用；新错误响应使用 `ErrorWithStatus` 或 `HandleError`。
 
@@ -117,6 +138,8 @@ HTTP 读取、写入、空闲超时及连接寿命允许设置 `0s`，遵循标�
 | `LOGIN_RATE_LIMIT_INTERVAL` | 恢复一个登录额度的时间 | `6s` |
 | `SNOWFLAKE_NODE_ID` | 多实例需分配不同的 0–1023 节点号 | `1` |
 
+可选模块的配置表和行为见 [功能开关](docs/CAPABILITIES.md#功能开关)。普通运行默认不连接 Redis、不创建上传目录、不启用文档/示例/指标。启用文件模块时需同时提高请求体上限；生产启用指标时需配置独立采集密钥。
+
 生产部署至少设置：
 
 ```env
@@ -143,9 +166,9 @@ make fmt         # 格式化
 make tidy        # 整理依赖
 ```
 
-回归测试覆盖 JWT 算法和必要 claims、密码扫描/更新钩子、事务错误传播、限流并发、分页边界、SQL 构造、配置错误以及 HTTP 异常处理。数据库测试使用标准库驱动替身验证 Bun 调用，实际迁移和 PostgreSQL 行为仍需在目标数据库验证。
+回归测试覆盖 JWT、会话旋转/重放/撤销、用户密码、笔记服务/SQL/HTTP、文件隔离与限量、内存/Redis 缓存、配置、指标和 HTTP 异常处理。默认测试不依赖外部服务；Redis 使用 miniredis。`make test-integration` 通过显式 `MINIGO_TEST_DB_DSN` 连接真实 PostgreSQL，并只创建/清理随机 schema；提供 `MINIGO_TEST_REDIS_URL` 可额外验证真实 Redis。完整命令见 [集成验证](docs/CAPABILITIES.md#验证与复用)。
 
-可单独运行微基准；模板审查、兼容性说明与实测数据见 [审查记录](docs/REVIEW.md)。[持续集成](.github/workflows/ci.yml) 在 Go 1.23.x 和 stable 上执行测试、vet、race 和构建。
+可单独运行微基准；模板审查、兼容性说明与实测数据见 [审查记录](docs/REVIEW.md)。[持续集成](.github/workflows/ci.yml) 在 Go 1.23.x 和 stable 上执行测试、vet、race 和构建，并配置 PostgreSQL/Redis 集成验证及 Compose 配置检查。
 
 ```bash
 go test ./internal/interfaces/middleware ./pkg/validator \

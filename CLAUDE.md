@@ -157,9 +157,12 @@ migrations/          - SQL migration files
 - Supports multiple config file formats (YAML, JSON, TOML) - searched in `./`, `./cmd/server`, `./backend`
 
 **9. Router Setup**
-- `BuildRouter(db *bun.DB)` in `internal/interfaces/http/router.go` wires up dependencies
+- `NewApplication(ctx, db)` constructs the HTTP router plus optional local files, memory/Redis cache and sessions, and exposes `Application.Cache` for injection into derived services. Call `Application.Close()` after HTTP requests have drained; startup failure closes resources already opened.
+- `BuildRouter(db *bun.DB)` and `BuildRouterWithOptions(db, options)` wire routes; the latter accepts replacement storage/session dependencies. The executable uses `NewApplication` to honor optional resource settings.
+- OpenAPI JSON is embedded and filtered by active routes; maintain it when adding endpoints. `DOCS_ENABLED` exposes `/docs/` and `/openapi.json`.
+- The notes module is a complete owner-scoped CRUD example with pagination, filtering, unique-title conflict handling, soft deletion and a row-locked PATCH transaction. Enable with `EXAMPLE_NOTES_ENABLED`; initialize its table from `examples/notes/schema.sql` once.
 - Dependencies injected top-down: repositories → services → handlers
-- Middleware order: RequestID → RequestLogger → ErrorHandler → CORS → BodyLimit. Use only the custom recovery middleware, so panic responses retain the unified JSON format.
+- Middleware order: RequestID → optional Metrics → RequestLogger → ErrorHandler → CORS → BodyLimit. Use only the custom recovery middleware, so panic responses retain the unified JSON format.
 - The server calls `config.Load()` and `config.Validate()` before startup, pings PostgreSQL with a deadline, bounds the connection pool, and handles SIGINT/SIGTERM with graceful HTTP shutdown.
 - `GET /api/health` checks liveness; `GET /api/ready` checks database readiness. Forwarded IP headers are trusted only for configured `TRUSTED_PROXIES`.
 
@@ -194,7 +197,7 @@ OSS_TOKEN_EXPIRE_SECONDS=3600
 
 - Unit tests live alongside code (e.g., `example_service_test.go`)
 - Use `make test` or `go test ./...` to run all tests
-- For repository tests, consider using testcontainers or an in-memory database
+- Real PostgreSQL integration tests live alongside unit tests and are enabled through `MINIGO_INTEGRATION=1` plus `MINIGO_TEST_DB_DSN`. Keep test data in random schemas with cleanup; never reset application tables. The Redis URL is independently optional.
 
 ## Common Development Patterns
 
@@ -306,5 +309,7 @@ type CreateUserRequest struct {
 - **Deployment:** `make build` writes `build/minigo`; `deploy.sh` uses a matching binary path, PID file, `/api/ready`, and SIGTERM. See README for overrides.
 - **Default port:** 8808
 - **Configuration:** `DB_DSN` is required. In production, set a random JWT secret of at least 32 bytes; placeholders are rejected. New server settings are documented in `.env.example`.
-- **Verification:** `make check` runs tests and vet; `make test-race` runs the race detector. Unit repository tests use standard-library driver doubles; PostgreSQL migrations still need a real database.
-- **Compatibility:** JWT parsing requires HS256, positive user ID, a non-empty application-defined role, `iat`, and `exp`. Login limits are local to each process. Existing JWTs are valid until expiration; there is no token revocation store.
+- **Verification:** `make check` runs tests and vet; `make test-race` runs the race detector. Unit repository tests use standard-library driver doubles and Redis tests use miniredis. `MINIGO_TEST_DB_DSN=... make test-integration` validates real PostgreSQL using a random isolated schema; add `MINIGO_TEST_REDIS_URL` for actual Redis integration. Explicit integration mode without a DSN fails.
+- **Compatibility:** JWT parsing requires HS256, positive user ID, a non-empty application-defined role, `iat`, and `exp`. Login limits are local to each process. With `SESSION_ENABLED=false`, existing JWTs stay valid until expiration. Enabling sessions changes login data into an access/refresh object, requires an SID and validates revocation/account state on protected routes; old stateless tokens require login again.
+- **Optional modules:** See `docs/CAPABILITIES.md` for all flags and runnable requests. `make dev-app` starts the full local demo with memory cache/sessions; `make dev-app-redis` uses shared Redis. Initialization SQL only runs on fresh Compose volumes; no migration tool or automatic schema upgrade is provided.
+- **Files and cache:** File handlers require owner-scoped `domain/storage.Store` and accept a single multipart `file`. Local storage rejects symlink paths and requires a supported Unix platform. Configure multipart headroom when enabling it. Cache is opt-in and never bypasses authentication. Invalidate only after committing writes; Loader singleflight is per process and its callbacks must honor context.

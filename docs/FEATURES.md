@@ -1,10 +1,12 @@
 # 框架功能说明
 
-本文档介绍 minigo 框架的核心功能和使用方法。
+本文档介绍 minigo 框架的核心功能和使用方法。新增可选模块、完整运行命令和配置详见 [可选能力与完整示例](CAPABILITIES.md)：OpenAPI、笔记 CRUD、Docker Compose、私有文件存储、内存/Redis 缓存、Refresh Token 会话、Prometheus 指标。
+
+当前 HTTP 入口使用 `NewApplication` 管理可选资源；业务开发可复用下面的响应、校验、查询及事务组件。
 
 ## 1. 统一响应格式
 
-所有 API 响应都遵循统一的 JSON 格式：
+业务 API 响应遵循统一的 JSON 格式；存活/就绪检查返回简短状态 JSON，文件下载和 Prometheus 指标返回原始内容：
 
 ### 成功响应
 ```json

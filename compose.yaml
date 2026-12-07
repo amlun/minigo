@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: dbname
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_users.sql:ro
+      - ./examples/notes/schema.sql:/docker-entrypoint-initdb.d/002_notes.sql:ro
+      - ./docker/demo.sql:/docker-entrypoint-initdb.d/003_demo.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d dbname"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    profiles: ["app"]
+    environment:
+      ENV: dev
+      PORT: "8808"
+      LOG_LEVEL: info
+      DB_DSN: postgres://postgres:postgres@postgres:5432/dbname?sslmode=disable
+      JWT_SECRET: dev_secret_change_me
+      DOCS_ENABLED: "true"
+      EXAMPLE_NOTES_ENABLED: "true"
+      FILES_ENABLED: "true"
+      FILES_LOCAL_DIR: /data/uploads
+      HTTP_MAX_BODY_BYTES: "10485760"
+      SESSION_ENABLED: "true"
+      SESSION_STORE: "${SESSION_STORE:-memory}"
+      CACHE_DRIVER: "${CACHE_DRIVER:-memory}"
+      REDIS_URL: redis://redis:6379/0
+      METRICS_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8808}:8808"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+        required: false
+    init: true
+    stop_grace_period: 15s
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:

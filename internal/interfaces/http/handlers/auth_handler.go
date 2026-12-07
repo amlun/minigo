@@ -108,6 +108,7 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 // ChangePassword implements PUT /api/auth/password
 // ChangePassword 变更当前用户密码
 func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 
 	var (
 		req    dto.PasswordChangeRequest
@@ -135,6 +136,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 // UpdateProfile implements PUT /api/auth/profile
 // UpdateProfile 修改当前用户资料
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var (
 		req    dto.UpdateProfileRequest
 		ctx    = c.Request.Context()

@@ -42,6 +42,14 @@ func Load() error {
 		"LOGIN_RATE_LIMIT_CAPACITY": 10, "LOGIN_RATE_LIMIT_INTERVAL": "6s",
 		"OSS_ENDPOINT": "", "OSS_ACCESS_KEY_ID": "", "OSS_ACCESS_KEY_SECRET": "",
 		"OSS_BUCKET_NAME": "", "OSS_REGION": "", "OSS_TOKEN_EXPIRE_SECONDS": 3600,
+		"DOCS_ENABLED": false, "EXAMPLE_NOTES_ENABLED": false,
+		"FILES_ENABLED": false, "FILES_LOCAL_DIR": "./data/uploads",
+		"FILES_MAX_BYTES": 8 << 20, "FILES_ALLOWED_TYPES": []string{"image/png", "image/jpeg", "application/pdf", "text/plain"},
+		"SESSION_ENABLED": false, "SESSION_STORE": "memory", "SESSION_MEMORY_CAPACITY": 10000,
+		"SESSION_ACCESS_TTL": "15m", "SESSION_REFRESH_TTL": "168h",
+		"CACHE_DRIVER": "none", "CACHE_MEMORY_ENTRIES": 1024, "CACHE_MEMORY_BYTES": 16 << 20,
+		"REDIS_URL": "", "REDIS_TIMEOUT": "2s", "REDIS_PREFIX": "minigo:",
+		"METRICS_ENABLED": false, "METRICS_TOKEN": "",
 	}
 	for key, value := range defaults {
 		viper.SetDefault(key, value)
@@ -124,7 +132,67 @@ func Validate() error {
 			problems = append(problems, errors.New("CORS_ALLOWED_ORIGINS must contain origins such as https://example.com (without a path)"))
 		}
 	}
+	problems = append(problems, validateOptionalFeatures()...)
 	return errors.Join(problems...)
+}
+
+func validateOptionalFeatures() []error {
+	var problems []error
+	for _, key := range []string{"DOCS_ENABLED", "EXAMPLE_NOTES_ENABLED", "FILES_ENABLED", "SESSION_ENABLED", "METRICS_ENABLED"} {
+		if _, err := strconv.ParseBool(viper.GetString(key)); err != nil {
+			problems = append(problems, fmt.Errorf("%s must be true or false", key))
+		}
+	}
+	for _, key := range []string{"CACHE_DRIVER", "SESSION_STORE"} {
+		value := GetString(key)
+		if value != "memory" && value != "redis" && (key != "CACHE_DRIVER" || value != "none") {
+			problems = append(problems, fmt.Errorf("%s must be memory or redis (CACHE_DRIVER also accepts none)", key))
+		}
+	}
+	redisNeeded := GetString("CACHE_DRIVER") == "redis" || (GetBool("SESSION_ENABLED") && GetString("SESSION_STORE") == "redis")
+	if redisNeeded {
+		u, err := url.Parse(GetString("REDIS_URL"))
+		if err != nil || u == nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" {
+			problems = append(problems, errors.New("REDIS_URL must be a redis:// or rediss:// URL when Redis is enabled"))
+		}
+		if strings.TrimSpace(GetString("REDIS_PREFIX")) == "" {
+			problems = append(problems, errors.New("REDIS_PREFIX must not be empty"))
+		}
+	}
+	if d, err := time.ParseDuration(GetString("REDIS_TIMEOUT")); err != nil || d <= 0 {
+		problems = append(problems, errors.New("REDIS_TIMEOUT must be a positive duration"))
+	}
+	if GetBool("SESSION_ENABLED") {
+		access, accessErr := time.ParseDuration(GetString("SESSION_ACCESS_TTL"))
+		refresh, refreshErr := time.ParseDuration(GetString("SESSION_REFRESH_TTL"))
+		if accessErr != nil || access < time.Second {
+			problems = append(problems, errors.New("SESSION_ACCESS_TTL must be at least 1s"))
+		}
+		if refreshErr != nil || refresh <= access {
+			problems = append(problems, errors.New("SESSION_REFRESH_TTL must exceed SESSION_ACCESS_TTL"))
+		}
+		if GetInt("SESSION_MEMORY_CAPACITY") <= 0 {
+			problems = append(problems, errors.New("SESSION_MEMORY_CAPACITY must be positive"))
+		}
+	}
+	if GetString("CACHE_DRIVER") == "memory" && (GetInt("CACHE_MEMORY_ENTRIES") <= 0 || viper.GetInt64("CACHE_MEMORY_BYTES") <= 0) {
+		problems = append(problems, errors.New("CACHE_MEMORY_ENTRIES and CACHE_MEMORY_BYTES must be positive"))
+	}
+	if GetBool("FILES_ENABLED") {
+		if strings.TrimSpace(GetString("FILES_LOCAL_DIR")) == "" {
+			problems = append(problems, errors.New("FILES_LOCAL_DIR must not be empty"))
+		}
+		if limit := viper.GetInt64("FILES_MAX_BYTES"); limit <= 0 || limit > GetMaxBodyBytes()-(64<<10) {
+			problems = append(problems, errors.New("FILES_MAX_BYTES must be positive and leave at least 64KiB within HTTP_MAX_BODY_BYTES for multipart headers"))
+		}
+		if len(stringList("FILES_ALLOWED_TYPES")) == 0 {
+			problems = append(problems, errors.New("FILES_ALLOWED_TYPES must not be empty"))
+		}
+	}
+	if GetBool("METRICS_ENABLED") && IsProdEnv() && len(GetString("METRICS_TOKEN")) < 16 {
+		problems = append(problems, errors.New("METRICS_TOKEN must contain at least 16 bytes when metrics are enabled in production"))
+	}
+	return problems
 }
 
 func stringList(key string) []string {
@@ -141,10 +209,15 @@ func stringList(key string) []string {
 	return result
 }
 
-func GetPort() string      { return viper.GetString("PORT") }
-func GetDBDsn() string     { return viper.GetString("DB_DSN") }
-func GetLogLevel() string  { return viper.GetString("LOG_LEVEL") }
-func GetJWTSecret() string { return viper.GetString("JWT_SECRET") }
+func GetPort() string                   { return viper.GetString("PORT") }
+func GetBool(key string) bool           { return viper.GetBool(key) }
+func GetString(key string) string       { return viper.GetString(key) }
+func GetInt(key string) int             { return viper.GetInt(key) }
+func GetInt64(key string) int64         { return viper.GetInt64(key) }
+func GetStringList(key string) []string { return stringList(key) }
+func GetDBDsn() string                  { return viper.GetString("DB_DSN") }
+func GetLogLevel() string               { return viper.GetString("LOG_LEVEL") }
+func GetJWTSecret() string              { return viper.GetString("JWT_SECRET") }
 func GetJWTExpireDuration() time.Duration {
 	if d, err := time.ParseDuration(viper.GetString("JWT_EXPIRE_DURATION")); err == nil {
 		return d

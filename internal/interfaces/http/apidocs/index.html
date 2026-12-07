@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>minigo API 文档</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.18.2/swagger-ui.css">
+  <style>body{margin:0;background:#fafafa}.notice{padding:12px 24px;font:14px/1.6 system-ui;color:#444}.notice a{color:#175c9e}</style>
+</head>
+<body>
+  <div class="notice">minigo API · <a href="/openapi.json">下载 OpenAPI 3.0 JSON</a> · 页面组件从 CDN 加载；离线时可将 JSON 导入本地 OpenAPI 工具。请仅在受信任环境启用文档调试。</div>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.18.2/swagger-ui-bundle.js"></script>
+  <script>
+    if (window.SwaggerUIBundle) {
+      SwaggerUIBundle({url:'/openapi.json',dom_id:'#swagger-ui',deepLinking:true,persistAuthorization:false,validatorUrl:null});
+    } else {
+      document.getElementById('swagger-ui').textContent='文档界面未能从 CDN 加载，请使用上方链接下载接口定义。';
+    }
+  </script>
+</body>
+</html>

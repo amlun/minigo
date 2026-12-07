@@ -24,3 +24,49 @@ jobs:
       - run: make check
       - run: make test-race
       - run: make build
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: minigo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d minigo_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: true
+      - run: make test-integration
+        env:
+          MINIGO_TEST_DB_DSN: postgres://postgres:postgres@localhost:5432/minigo_test?sslmode=disable
+          MINIGO_TEST_REDIS_URL: redis://localhost:6379/0
+      - run: docker compose --profile app --profile redis config --quiet
+      - name: Start complete Redis demo
+        run: docker compose --profile app --profile redis up -d --build --wait
+        env:
+          APP_PORT: '18808'
+          POSTGRES_PORT: '15432'
+          REDIS_PORT: '16379'
+          CACHE_DRIVER: redis
+          SESSION_STORE: redis
+      - run: curl --fail --silent http://localhost:18808/api/ready
+      - name: Stop demo
+        if: always()
+        run: docker compose --profile app --profile redis down --volumes

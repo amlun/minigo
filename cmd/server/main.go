@@ -100,8 +100,13 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer db.Close()
+	app, err := httpx.NewApplication(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
 	logging.L().WithField("port", config.GetPort()).Info("server_starting")
-	return serve(ctx, newHTTPServer(httpx.BuildRouter(db)))
+	return serve(ctx, newHTTPServer(app.Router))
 }
 
 func main() {

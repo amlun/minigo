@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+config.yaml
+config.yml
+config.json
+config.toml
+build
+vendor
+data
+*.log
+*.pid
+*.out
